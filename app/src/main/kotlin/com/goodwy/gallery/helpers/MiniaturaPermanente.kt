@@ -33,6 +33,7 @@ object MiniaturaPermanente {
     private const val LARGURA_FUNDO = 240
     private const val RAIO_FUNDO = 30
     private const val SUFIXO_FUNDO = ".fundo11"
+    private val REGEX_FUNDO = Regex("\\.fundo\\d*\\.webp$")
 
     private var limpezaVersaoFeita = false
     // A pasta da versao so e' criada uma vez por processo; a escrita garante o caminho.
@@ -115,6 +116,27 @@ object MiniaturaPermanente {
                     " fundos=" + (fundos / 1048576) + "MB orfas=" + orfas + " (" + (orfasBytes / 1048576) + "MB)"
             )
         } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * false se o volume do caminho nao esta' acessivel agora (cartao SD ejetado, OTG removido,
+     * permissao perdida). Nesses casos File.isFile devolve false para TUDO, e a limpeza de
+     * orfas apagava as miniaturas de midias que continuam existindo.
+     */
+    private fun volumeAcessivel(caminho: String, cache: HashMap<String, Boolean>): Boolean {
+        val raizVolume = if (caminho.startsWith("/storage/")) {
+            "/storage/" + caminho.removePrefix("/storage/").substringBefore('/')
+        } else {
+            try { Environment.getExternalStorageDirectory().absolutePath } catch (_: Exception) { "/storage/emulated/0" }
+        }
+        return cache.getOrPut(raizVolume) {
+            try {
+                val itens = File(raizVolume).list()
+                itens != null && itens.isNotEmpty()
+            } catch (_: Exception) {
+                false
+            }
         }
     }
 
@@ -357,10 +379,10 @@ object MiniaturaPermanente {
     }
 
     private fun gravarArquivo(destino: File, bmp: Bitmap, qualidade: Int, comPerda: Boolean = false): Boolean {
+        // .tmp e so' depois renomeia: se o app morrer no meio da escrita, nunca fica um
+        // arquivo truncado sendo servido como valido. O nome do .tmp e' unico por gravacao.
+        val tmp = File(destino.parentFile, destino.name + "." + System.nanoTime() + ".tmp")
         return try {
-            // .tmp e so' depois renomeia: se o app morrer no meio da escrita, nunca fica um
-            // arquivo truncado sendo servido como valido.
-            val tmp = File(destino.parentFile, destino.name + ".tmp")
             FileOutputStream(tmp).use { saida -> comprimir(bmp, saida, qualidade, comPerda) }
             if (tmp.length() > 0L && tmp.renameTo(destino)) {
                 true
@@ -369,7 +391,7 @@ object MiniaturaPermanente {
                 false
             }
         } catch (_: Exception) {
-            try { File(destino.parentFile, destino.name + ".tmp").delete() } catch (_: Exception) {}
+            try { tmp.delete() } catch (_: Exception) {}
             false
         }
     }
@@ -425,6 +447,7 @@ object MiniaturaPermanente {
         var removidos = 0
         val removidosCaminhos = ArrayList<String>()
         val raizStr = raiz(context).absolutePath.trimEnd('/')
+        val volumes = HashMap<String, Boolean>()
         val pilha = ArrayDeque<File>()
         pilha.addLast(raiz(context))
 
@@ -438,12 +461,14 @@ object MiniaturaPermanente {
                     continue
                 }
                 if (f.name.endsWith(".tmp")) {
-                    f.delete()
+                    // So' o que esta parado ha' muito tempo: um .tmp novo pode ser uma gravacao em
+                    // andamento da fila. Apagar na hora fazia a miniatura falhar e gastar tentativa.
+                    if (System.currentTimeMillis() - f.lastModified() > 600_000L) f.delete()
                     continue
                 }
                 // Fundos da geracao anterior (".fundo.webp") nao sao mais servidos:
                 // o sufixo mudou para ".fundo2". Apagar em vez de deixar ocupando espaco.
-                if ((f.name.endsWith(".fundo.webp") || f.name.endsWith(".fundo8.webp") || f.name.endsWith(".fundo9.webp")) && !f.name.endsWith(SUFIXO_FUNDO + ".webp")) {
+                if (REGEX_FUNDO.containsMatchIn(f.name) && !f.name.endsWith(SUFIXO_FUNDO + ".webp")) {
                     f.delete()
                     continue
                 }
@@ -467,6 +492,8 @@ object MiniaturaPermanente {
                 val caminhoOriginal = "/" + (if (relativo.isEmpty()) "" else relativo + "/") + base
                 val original = File(caminhoOriginal)
 
+                // Volume fora do ar (SD ejetado, OTG removido): nao e' midia que sumiu.
+                if (!original.isFile && !volumeAcessivel(caminhoOriginal, volumes)) continue
                 val sumiuDeVez = !original.isFile && !naLixeira.contains(original.name)
                 val mudou = mtime > 0 && original.isFile && original.lastModified() != mtime
                 if (sumiuDeVez || mudou) {
@@ -618,7 +645,7 @@ object MiniaturaPermanente {
             for (f in pasta.listFiles() ?: continue) {
                 if (f.isDirectory) {
                     pilha.addLast(f)
-                } else if (f.name.endsWith(".webp") && f.name.endsWith(SUFIXO_FUNDO + ".webp") == fundo) {
+                } else if (f.name.endsWith(".webp") && REGEX_FUNDO.containsMatchIn(f.name) == fundo) {
                     achados.add(f)
                 }
             }
@@ -642,6 +669,7 @@ object MiniaturaPermanente {
     private fun limparFundosOrfaos(context: Context) {
         val naLixeira = nomesNaLixeira(context)
         val raizFundos = fundosRaiz(context)
+        val volumes = HashMap<String, Boolean>()
         val pilha = ArrayDeque<File>()
         pilha.addLast(raizFundos)
         while (pilha.isNotEmpty()) {
@@ -651,13 +679,17 @@ object MiniaturaPermanente {
                     pilha.addLast(f)
                     continue
                 }
-                if (!f.name.endsWith(SUFIXO_FUNDO + ".webp")) continue
+                if (!f.name.endsWith(SUFIXO_FUNDO + ".webp")) {
+                    // Geracao antiga (".fundo10.webp"...): nunca mais e' servida, so' ocupa espaco.
+                    if (REGEX_FUNDO.containsMatchIn(f.name)) f.delete()
+                    continue
+                }
                 val semExt = f.name.removeSuffix(".webp").removeSuffix(SUFIXO_FUNDO)
                 val corte = semExt.lastIndexOf('@')
                 if (corte <= 0) continue
                 val relPasta = pasta.absolutePath.removePrefix(raizFundos.absolutePath).trim('/')
                 val midia = "/" + (if (relPasta.isEmpty()) "" else relPasta + "/") + semExt.substring(0, corte)
-                if (!File(midia).exists() && !naLixeira.contains(midia.substringAfterLast('/'))) f.delete()
+                if (!File(midia).exists() && !naLixeira.contains(midia.substringAfterLast('/')) && volumeAcessivel(midia, volumes)) f.delete()
             }
         }
         val pilhaGrade = ArrayDeque<File>()
@@ -691,6 +723,14 @@ object MiniaturaPermanente {
             .apply(com.bumptech.glide.request.RequestOptions.bitmapTransform(jp.wasabeef.glide.transformations.BlurTransformation(60, 3))
                 .override(240, fundoAlturaBlur(context)))
             .preload()
+    }
+
+    // Opcoes do Glide para o fundo JA SALVO (exibir e pre-carregar usam esta mesma funcao).
+    fun opcoesFundoSalvo(context: Context): com.bumptech.glide.request.RequestOptions {
+        val dm = context.resources.displayMetrics
+        return com.bumptech.glide.request.RequestOptions()
+            .override((dm.widthPixels / 3).coerceAtLeast(1), (dm.heightPixels / 3).coerceAtLeast(1))
+            .dontTransform()
     }
 
     // Fundo igual ao BestGallery: o Best desfoca a foto reduzida a 1/3 (cerca de 360 px) com raio 60.

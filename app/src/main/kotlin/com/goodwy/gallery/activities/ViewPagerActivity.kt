@@ -1399,9 +1399,8 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
             if (medium.isVideo() || medium.isSVG()) continue
             val fundoSalvo = com.goodwy.gallery.helpers.MiniaturaPermanente.existenteFundo(this, medium.path)
             if (fundoSalvo != null) {
-                val dmViz = resources.displayMetrics
                 com.bumptech.glide.Glide.with(this).load(fundoSalvo)
-                    .apply(com.bumptech.glide.request.RequestOptions().override(dmViz.widthPixels, dmViz.heightPixels))
+                    .apply(com.goodwy.gallery.helpers.MiniaturaPermanente.opcoesFundoSalvo(this))
                     .preload()
             }
         }
@@ -1444,14 +1443,6 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
                         .fitCenter()
                 )
                 .preload(dm.widthPixels, dm.heightPixels)
-            val fundo = com.goodwy.gallery.helpers.MiniaturaPermanente.existenteFundo(this, medium.path)
-            if (fundo != null) {
-                com.bumptech.glide.Glide.with(this)
-                    .load(fundo)
-                    .apply(com.bumptech.glide.request.RequestOptions()
-                        .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.NONE))
-                    .preload(dm.widthPixels, dm.heightPixels)
-            }
         }
     }
 

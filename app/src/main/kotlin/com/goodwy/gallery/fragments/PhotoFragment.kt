@@ -546,10 +546,9 @@ restartAnimatedDrawable()
 
         if (fundo != null) {
             com.goodwy.gallery.extensions.Right100Diag.add("viewer: fundo salvo " + mMedium.path.substringAfterLast('/'))
-            val dmFundo = ctx.resources.displayMetrics
             Glide.with(ctx)
                 .load(fundo)
-                .apply(RequestOptions().override(dmFundo.widthPixels, dmFundo.heightPixels))
+                .apply(MiniaturaPermanente.opcoesFundoSalvo(ctx))
                 .transition(com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions.withCrossFade())
                 .into(binding.photoBlurBg)
             return

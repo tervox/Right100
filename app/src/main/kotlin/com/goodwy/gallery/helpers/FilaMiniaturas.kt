@@ -281,7 +281,9 @@ object FilaMiniaturas {
                 // Fundo desfocado do visualizador: gerado aqui, em thread de prioridade
                 // minima, a partir do WebP de 320 px. Antes o desfoque rodava na thread
                 // principal a cada pagina criada do pager e travava a troca de foto.
-                if (temArquivo && MiniaturaPermanente.existenteFundo(contexto, par.first) == null) {
+                // Video nao mostra fundo desfocado (so' a tela de foto mostra): gerar aqui so'
+                // gastava CPU e disco.
+                if (temArquivo && !par.second.isVideo() && MiniaturaPermanente.existenteFundo(contexto, par.first) == null) {
                     gerarFundoDoArquivo(contexto, par.first)
                 }
             } catch (_: Throwable) {
@@ -421,10 +423,16 @@ object FilaMiniaturas {
         }
     }
 
+    private val fundosEmGeracao = HashSet<String>()
+
     private fun gerarFundoDoArquivo(contexto: Context, caminho: String) {
+        // Fila e visualizador pediam o mesmo fundo ao mesmo tempo: decode e desfoque em dobro.
+        synchronized(fundosEmGeracao) { if (!fundosEmGeracao.add(caminho)) return }
         try {
             MiniaturaPermanente.gerarFundoBest(contexto, caminho)
         } catch (_: Throwable) {
+        } finally {
+            synchronized(fundosEmGeracao) { fundosEmGeracao.remove(caminho) }
         }
     }
 

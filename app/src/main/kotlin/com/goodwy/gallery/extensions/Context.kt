@@ -150,21 +150,37 @@ object TrashStore {
     const val FLAT_INDEX_NAME = ".right100_index"
     private val indexLock = Any()
 
+    // Indice lido uma vez e reaproveitado enquanto o arquivo nao muda (tamanho + data). Antes cada
+    // originalPathOfFlat relia os tres arquivos inteiros: listar a lixeira com milhares de itens
+    // virava milhares de leituras do indice completo. O mapa devolvido e' SO' PARA LEITURA.
+    private class IndiceEmCache(val tamanho: Long, val modificado: Long, val mapa: HashMap<String, String>)
+
+    private val indicesEmCache = HashMap<String, IndiceEmCache>()
+
     /**
      * Indice da lixeira. Com a lixeira plana (todos os arquivos soltos numa pasta so), o nome do
      * arquivo nao diz de onde ele veio - o indice diz. O caminho original continua tambem na
      * chave do banco (RECYCLE_BIN + caminho), entao o restaurar nao depende do layout fisico.
      */
     fun readFlatIndexFor(context: Context, raiz: File): HashMap<String, String> {
-        val map = HashMap<String, String>()
         val f = File(raiz, FLAT_INDEX_NAME)
-        if (!f.isFile) return map
+        if (!f.isFile) return HashMap()
+        val tamanho = f.length()
+        val modificado = f.lastModified()
+        synchronized(indicesEmCache) {
+            val c = indicesEmCache[f.absolutePath]
+            if (c != null && c.tamanho == tamanho && c.modificado == modificado) return c.mapa
+        }
+        val map = HashMap<String, String>()
         try {
             f.forEachLine { linha ->
                 val tab = linha.indexOf('\t')
                 if (tab > 0) map[linha.substring(0, tab)] = linha.substring(tab + 1)
             }
         } catch (_: Exception) {
+        }
+        synchronized(indicesEmCache) {
+            indicesEmCache[f.absolutePath] = IndiceEmCache(tamanho, modificado, map)
         }
         return map
     }
@@ -238,7 +254,11 @@ object TrashStore {
         val pai = physical.parentFile?.absolutePath ?: return null
         val naRaiz = rootsFor(context).any { it.absolutePath == pai }
         if (!naRaiz) return null
-        return readFlatIndex(context)[physical.name]
+        // Da raiz mais antiga para a mais nova vence a ultima, como o putAll do readFlatIndex.
+        for (r in rootsFor(context).asReversed()) {
+            readFlatIndexFor(context, r)[physical.name]?.let { return it }
+        }
+        return null
     }
 
     fun legacyRoot(context: Context): File = context.filesDir
