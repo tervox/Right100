@@ -342,6 +342,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
             fileDataSource.open(dataSpec)
         } catch (e: Exception) {
             showErrorToast(e)
+            return
         }
 
         val factory = DataSource.Factory { fileDataSource }

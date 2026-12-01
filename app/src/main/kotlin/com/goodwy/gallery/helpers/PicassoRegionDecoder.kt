@@ -17,7 +17,10 @@ class PicassoRegionDecoder(
     override fun init(context: Context, uri: Uri): Point {
         val newUri = Uri.parse(uri.toString().replace("%", "%25").replace("#", "%23"))
         val inputStream = context.contentResolver.openInputStream(newUri)
-        decoder = BitmapRegionDecoder.newInstance(inputStream!!, false)
+            ?: throw IllegalStateException("Nao foi possivel abrir a imagem")
+        inputStream.use {
+            decoder = BitmapRegionDecoder.newInstance(it, false)
+        }
         return Point(decoder!!.width, decoder!!.height)
     }
 

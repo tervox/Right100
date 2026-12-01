@@ -1058,7 +1058,7 @@ fun Context.loadImageBase(
             // filesDir. Deixar o Glide cachear de novo guardava uma segunda copia da
             // mesma imagem (ate 250 MB de cache) sem ganho: abrir um arquivo local de
             // 320 px e' imediato. Todo o resto continua com o comportamento antigo.
-            if (path.contains("/miniaturas/v2/")) DiskCacheStrategy.NONE else DiskCacheStrategy.AUTOMATIC
+            if (path.contains("/miniaturas/v3/")) DiskCacheStrategy.NONE else DiskCacheStrategy.AUTOMATIC
         )
         // ARGB_8888 evita imagens pretas em arquivos com alfa, perfis de cor ou
         // transformações que não funcionam corretamente em RGB_565. GIFs recebem RGB_565
@@ -2084,7 +2084,6 @@ fun Context.flattenTrashLayout() {
                     val nome = TrashStore.flatNameFor(this, raiz, f, original)
                     val destino = File(raiz, nome)
                     if (f.renameTo(destino)) {
-                        TrashStore.rememberFlat(this, raiz, nome, original)
                         Right100Diag.add("lixeira: " + f.name + " movido para a raiz da lixeira")
                     }
                 } catch (_: Exception) {
@@ -2146,7 +2145,6 @@ fun Context.migrateTrashToPrivate() {
                         false
                     }
                     if (copiou && f.delete()) {
-                        TrashStore.rememberFlat(this, destino, nome, original)
                         Right100Diag.add("lixeira privada: " + f.name + " -> " + nome + " origem " + original)
                     } else if (!copiou && alvo.exists()) {
                         alvo.delete()

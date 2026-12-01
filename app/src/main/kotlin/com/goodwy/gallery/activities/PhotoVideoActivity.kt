@@ -205,7 +205,7 @@ open class PhotoVideoActivity : BaseViewerActivity(), ViewPagerFragment.Fragment
                 if (realPath != mUri.toString() && realPath.isNotEmpty() && mUri!!.authority != "mms" && filename.contains('.') && getDoesFilePathExist(realPath)) {
                     if (isFileTypeVisible(realPath)) {
                         binding.bottomActions.root.beGone()
-                        rescanPaths(arrayListOf(mUri!!.path!!))
+                        rescanPaths(arrayListOf(realPath))
                         sendViewPagerIntent(realPath)
                         finish()
                         return
@@ -228,7 +228,7 @@ open class PhotoVideoActivity : BaseViewerActivity(), ViewPagerFragment.Fragment
         }
 
         mIsVideo = type == TYPE_VIDEOS
-        mMedium = Medium(null, filename, mUri.toString(), mUri!!.path!!.getParentPath(), 0, 0, file.length(), type, 0, false, 0L, 0)
+        mMedium = Medium(null, filename, mUri.toString(), mUri?.path?.getParentPath().orEmpty(), 0, 0, file.length(), type, 0, false, 0L, 0)
         val primaryColor = getProperPrimaryColor()
         val contrastColor = getSurfaceColor().getContrastColor()
         val titleColor = if (baseConfig.topAppBarColorTitle) primaryColor else contrastColor

@@ -1335,18 +1335,24 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun fillExtraOutput(resultData: Intent): Uri? {
-        val file = File(resultData.data!!.path!!)
+        val selectedPath = resultData.getStringArrayListExtra(PICKED_PATHS)?.firstOrNull()
+        val file = selectedPath?.let { File(it) }
+        val sourceUri = resultData.data
         var inputStream: InputStream? = null
         var outputStream: OutputStream? = null
         try {
-            val output = intent.extras!!.get(MediaStore.EXTRA_OUTPUT) as Uri
-            inputStream = FileInputStream(file)
-            outputStream = contentResolver.openOutputStream(output)
-            inputStream.copyTo(outputStream!!)
+            val output = intent.extras?.get(MediaStore.EXTRA_OUTPUT) as? Uri ?: return null
+            inputStream = if (file != null) {
+                FileInputStream(file)
+            } else {
+                sourceUri?.let { contentResolver.openInputStream(it) } ?: return null
+            }
+            outputStream = contentResolver.openOutputStream(output) ?: return null
+            inputStream.copyTo(outputStream)
         } catch (e: SecurityException) {
             showErrorToast(e)
         } catch (_: FileNotFoundException) {
-            return getFilePublicUri(file, BuildConfig.APPLICATION_ID)
+            if (file != null) return getFilePublicUri(file, BuildConfig.APPLICATION_ID)
         } finally {
             inputStream?.close()
             outputStream?.close()
@@ -1356,8 +1362,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun fillPickedPaths(resultData: Intent, resultIntent: Intent) {
-        val paths = resultData.extras!!.getStringArrayList(PICKED_PATHS)
-        val uris = paths!!
+        val paths = resultData.extras?.getStringArrayList(PICKED_PATHS) ?: return
+        if (paths.isEmpty()) return
+        val uris = paths
             .map { getFilePublicUri(File(it), BuildConfig.APPLICATION_ID) } as ArrayList
         val clipData = ClipData(
             "Attachment",

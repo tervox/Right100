@@ -1044,7 +1044,6 @@ private fun BaseSimpleActivity.moveIntoTrash(source: File): File? {
                         "ms rename=" + (android.os.SystemClock.elapsedRealtime() - tMkdir) +
                         "ms tamanho=" + tamanhoMB + "MB"
                 )
-                TrashStore.rememberFlat(this, raiz, target.name, source.absolutePath)
                 try {
                     File(raiz, NOMEDIA).createNewFile()
                 } catch (_: Exception) {

@@ -258,7 +258,7 @@ class MediaFetcher(val context: Context) {
             val filterMedia = context.config.filterMedia
             val uri = Files.getContentUri("external")
             val projection = arrayOf(Images.Media.DATA)
-            val selection = getSelectionQuery(filterMedia)
+            val selection = if (filterMedia == 0) "0" else getSelectionQuery(filterMedia)
             val selectionArgs = getSelectionArgsQuery(filterMedia).toTypedArray()
             val cursor = context.contentResolver.query(uri, projection, selection, selectionArgs, null)
             if (cursor == null) {

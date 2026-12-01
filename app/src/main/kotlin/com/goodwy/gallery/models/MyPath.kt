@@ -20,7 +20,8 @@ class MyPath : Path(), Serializable {
     private fun readObject(inputStream: ObjectInputStream) {
         inputStream.defaultReadObject()
 
-        val copiedActions = actions.map { it }
+        val copiedActions = actions.toList()
+        actions.clear()
         copiedActions.forEach {
             it.perform(this)
         }

@@ -1659,11 +1659,14 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
                                 fun retrieveDuration(setSource: (android.media.MediaMetadataRetriever) -> Unit): Int {
                                     return try {
-                                        android.media.MediaMetadataRetriever().use { retriever ->
+                                        val retriever = android.media.MediaMetadataRetriever()
+                                        try {
                                             setSource(retriever)
                                             retriever.extractMetadata(
                                                 android.media.MediaMetadataRetriever.METADATA_KEY_DURATION
                                             )?.toLongOrNull()?.div(1000L)?.toInt() ?: 0
+                                        } finally {
+                                            try { retriever.release() } catch (_: Exception) {}
                                         }
                                     } catch (_: Exception) {
                                         0

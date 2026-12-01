@@ -1135,11 +1135,12 @@ try {
         try {
             val path = getFilePathToShow()
             orient = if (path.startsWith("content://")) {
-                val inputStream = requireContext().contentResolver.openInputStream(path.toUri())
-                val exif = ExifInterface()
-                exif.readExif(inputStream, ExifInterface.Options.OPTION_ALL)
-                val tag = exif.getTag(ExifInterface.TAG_ORIENTATION)
-                tag?.getValueAsInt(defaultOrientation) ?: defaultOrientation
+                requireContext().contentResolver.openInputStream(path.toUri())?.use { inputStream ->
+                    val exif = ExifInterface()
+                    exif.readExif(inputStream, ExifInterface.Options.OPTION_ALL)
+                    val tag = exif.getTag(ExifInterface.TAG_ORIENTATION)
+                    tag?.getValueAsInt(defaultOrientation) ?: defaultOrientation
+                } ?: defaultOrientation
             } else {
                 val exif = androidx.exifinterface.media.ExifInterface(path)
                 exif.getAttributeInt(TAG_ORIENTATION, defaultOrientation)
@@ -1147,10 +1148,11 @@ try {
 
             if (orient == defaultOrientation || requireContext().isPathOnOTG(getFilePathToShow())) {
                 val uri = if (path.startsWith("content://")) path.toUri() else Uri.fromFile(File(path))
-                val inputStream = requireContext().contentResolver.openInputStream(uri)
-                val exif2 = ExifInterface()
-                exif2.readExif(inputStream, ExifInterface.Options.OPTION_ALL)
-                orient = exif2.getTag(ExifInterface.TAG_ORIENTATION)?.getValueAsInt(defaultOrientation) ?: defaultOrientation
+                requireContext().contentResolver.openInputStream(uri)?.use { inputStream ->
+                    val exif2 = ExifInterface()
+                    exif2.readExif(inputStream, ExifInterface.Options.OPTION_ALL)
+                    orient = exif2.getTag(ExifInterface.TAG_ORIENTATION)?.getValueAsInt(defaultOrientation) ?: defaultOrientation
+                }
             }
         } catch (_: Exception) {
         } catch (_: OutOfMemoryError) {
