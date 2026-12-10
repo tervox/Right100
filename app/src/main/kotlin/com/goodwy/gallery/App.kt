@@ -122,6 +122,7 @@ class App : RightApp() {
 
     override fun onCreate() {
         super.onCreate()
+        com.goodwy.gallery.helpers.FilaMiniaturas.iniciarObservacao(this)
         initPrivateLogsDir(filesDir)
         if (!BuildConfig.DEBUG) {
             // Apaga logs gravados por versoes anteriores (traziam nomes de arquivos e pastas).

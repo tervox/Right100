@@ -55,7 +55,6 @@ object FilaMiniaturas {
     // anterior). true = para enquanto um video toca, para nao disputar o decoder.
     private const val PAUSAR_FILA_NO_VIDEO = true
 
-    private const val ESPERA_AVISO_MS = 5000L
 
     // O MediaStore nem sempre classifica formato menos comum (SVG, AVIF, RAW) como
     // imagem - alguns ficam com MEDIA_TYPE 0. Por isso aceita pela extensao tambem.
@@ -362,42 +361,66 @@ object FilaMiniaturas {
      * O MediaStore mudou: so apaga a miniatura de midia que nao existe mais. Nao monta a
      * lista de todas as midias, para nao pesar no aparelho.
      */
+    private val limpezaOrfasLock = Any()
+    private var limpezaOrfasRodando = false
+    private var limpezaOrfasPendente = false
+
     private fun limparOrfasAposMudanca(contexto: Context) {
+        synchronized(limpezaOrfasLock) {
+            if (limpezaOrfasRodando) {
+                limpezaOrfasPendente = true
+                return
+            }
+            limpezaOrfasRodando = true
+        }
+
         consultor.execute {
-            try {
-                val apagadas = MiniaturaPermanente.limparOrfasCompleto(contexto)
-                if (apagadas > 0) diag("miniaturas: orfas removidas=" + apagadas)
-            } catch (_: Throwable) {
+            while (true) {
+                try {
+                    val apagadas = MiniaturaPermanente.limparOrfasCompleto(contexto)
+                    if (apagadas > 0) diag("miniaturas: orfas removidas=" + apagadas)
+                } catch (_: Throwable) {
+                }
+
+                val repetir = synchronized(limpezaOrfasLock) {
+                    if (limpezaOrfasPendente) {
+                        limpezaOrfasPendente = false
+                        true
+                    } else {
+                        limpezaOrfasRodando = false
+                        false
+                    }
+                }
+                if (!repetir) break
             }
         }
     }
 
     /**
-     * Escuta o MediaStore. Copiar 200 fotos dispara 200 avisos; sem o freio seriam
-     * 200 consultas a galeria inteira. O relogio reinicia a cada aviso, entao a
-     * consulta so' acontece quando o usuario para de mexer por 5 segundos - e e' uma
-     * unica consulta, cobrindo tudo que mudou naquela leva.
+     * Escuta alteracoes do MediaStore. A limpeza comeca assim que chega um aviso;
+     * avisos repetidos durante a limpeza viram uma passada adicional em segundo plano.
      */
+    fun iniciarObservacao(contexto: Context) {
+        ligarObservador(contexto.applicationContext)
+    }
+
     @Synchronized
     private fun ligarObservador(contexto: Context) {
         if (observador != null) return
         try {
             val principal = android.os.Handler(android.os.Looper.getMainLooper())
             val obs = object : android.database.ContentObserver(principal) {
-                private var agendado = false
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    if (agendado) return
-                    agendado = true
-                    principal.postDelayed({
-                        agendado = false
-                        limparOrfasAposMudanca(contexto)
-                    }, ESPERA_AVISO_MS)
+                    limparOrfasAposMudanca(contexto)
                 }
             }
             contexto.contentResolver.registerContentObserver(
                 MediaStore.Files.getContentUri("external"), true, obs
             )
             observador = obs
+
+            // Recupera exclusoes ocorridas enquanto o app estava fechado.
+            limparOrfasAposMudanca(contexto)
         } catch (_: Throwable) {
         }
     }

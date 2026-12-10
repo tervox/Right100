@@ -442,7 +442,7 @@ object MiniaturaPermanente {
      * limparOrfasCompleto usa isso para saber quando parar de repetir.
      */
     fun limparOrfasDetalhado(context: Context, limite: Int = 800): Pair<Int, Int> {
-        val naLixeira = nomesNaLixeira(context)
+        val naLixeira = caminhosNaLixeira(context)
         var checados = 0
         var removidos = 0
         val removidosCaminhos = ArrayList<String>()
@@ -494,7 +494,7 @@ object MiniaturaPermanente {
 
                 // Volume fora do ar (SD ejetado, OTG removido): nao e' midia que sumiu.
                 if (!original.isFile && !volumeAcessivel(caminhoOriginal, volumes)) continue
-                val sumiuDeVez = !original.isFile && !naLixeira.contains(original.name)
+                val sumiuDeVez = !original.isFile && !naLixeira.contains(caminhoOriginal)
                 val mudou = mtime > 0 && original.isFile && original.lastModified() != mtime
                 if (sumiuDeVez || mudou) {
                     if (f.delete()) removidosCaminhos.add(caminhoOriginal)
@@ -519,49 +519,64 @@ object MiniaturaPermanente {
      * File.name aqui dava falso negativo, e a miniatura de um item que estava na
      * lixeira era apagada como orfa - restaurar voltava a gerar tudo do zero.
      */
-    private fun nomesNaLixeira(context: Context): HashSet<String> {
-        val nomes = HashSet<String>()
-        val raizes = ArrayList<File>(4)
-        fun acrescenta(bloco: () -> File) {
-            try {
-                raizes.add(bloco())
-            } catch (_: Exception) {
-            }
-        }
-        acrescenta { TrashStore.privateRoot(context) }
-        acrescenta { TrashStore.root(context) }
-        acrescenta { TrashStore.publicRoot(context) }
-        acrescenta { TrashStore.legacyRoot(context) }
+    /**
+     * Caminhos ORIGINAIS das midias que ainda existem na lixeira.
+     * Caminhos completos evitam que um arquivo de mesmo nome em outra pasta
+     * proteja por engano o cache de uma midia apagada.
+     */
+    private fun caminhosNaLixeira(context: Context): HashSet<String> {
+        val caminhos = HashSet<String>()
+        val raizes = LinkedHashSet<File>()
 
-        // Le o indice da lixeira uma vez so (antes era lido para cada arquivo).
-        val indiceUnico = try { TrashStore.readFlatIndex(context) } catch (_: Exception) { HashMap<String, String>() }
-        val raizesDaLixeira = try {
-            TrashStore.rootsFor(context).map { it.absolutePath }.toHashSet()
+        try { raizes.addAll(TrashStore.rootsFor(context)) } catch (_: Exception) {}
+        try { raizes.add(File(TrashStore.legacyRoot(context), "storage")) } catch (_: Exception) {}
+
+        // Inclui lixeiras publicas de volumes/cartoes atualmente montados.
+        try {
+            File("/storage").listFiles()?.forEach { volume ->
+                if (volume.isDirectory) {
+                    val raizVolume = File(volume, TrashStore.PUBLIC_DIR_NAME)
+                    if (raizVolume.isDirectory) raizes.add(raizVolume)
+                }
+            }
         } catch (_: Exception) {
-            HashSet<String>()
         }
 
-        val vistas = HashSet<String>()
-        for (raizTrash in raizes) {
-            val absoluto = try {
-                raizTrash.absolutePath
+        for (raiz in raizes) {
+            if (!raiz.isDirectory) continue
+            val indice = try {
+                TrashStore.readFlatIndexFor(context, raiz)
             } catch (_: Exception) {
-                ""
+                HashMap<String, String>()
             }
-            if (absoluto.isEmpty() || !vistas.add(absoluto)) continue
+
             try {
-                raizTrash.walkTopDown().forEach caso@{ f ->
-                    if (!f.isFile) return@caso
-                    if (f.name == ".nomedia") return@caso
-                    if (f.name.endsWith(".tmp")) return@caso
-                    val paiArquivo = f.parentFile?.absolutePath
-                    val original = if (paiArquivo != null && raizesDaLixeira.contains(paiArquivo)) indiceUnico[f.name] else null
-                    nomes.add(if (original.isNullOrEmpty()) f.name else original.substringAfterLast('/'))
+                raiz.walkTopDown().forEach arquivo@{ arquivo ->
+                    if (!arquivo.isFile) return@arquivo
+                    if (arquivo.name == ".nomedia" || arquivo.name.endsWith(".tmp")) return@arquivo
+
+                    // Na lixeira plana, o indice guarda o caminho de origem.
+                    val doIndice =
+                        if (arquivo.parentFile?.absolutePath == raiz.absolutePath) indice[arquivo.name]
+                        else null
+
+                    val chave = doIndice?.let { "recycle_bin$it" }
+                        ?: try { TrashStore.toTrashKey(context, arquivo.absolutePath) }
+                        catch (_: Exception) { "" }
+
+                    if (!chave.startsWith("recycle_bin")) return@arquivo
+
+                    val relativo = chave.removePrefix("recycle_bin")
+                    val original = if (relativo.startsWith("/")) relativo
+                        else "/" + relativo.trimStart('/')
+
+                    if (original.length > 1) caminhos.add(original)
                 }
             } catch (_: Exception) {
             }
         }
-        return nomes
+
+        return caminhos
     }
 
     /**
@@ -667,7 +682,7 @@ object MiniaturaPermanente {
 
     // Fundos de midias que nao existem mais; e fundos antigos que ficaram na pasta da grade.
     private fun limparFundosOrfaos(context: Context) {
-        val naLixeira = nomesNaLixeira(context)
+        val naLixeira = caminhosNaLixeira(context)
         val raizFundos = fundosRaiz(context)
         val volumes = HashMap<String, Boolean>()
         val pilha = ArrayDeque<File>()
@@ -689,7 +704,7 @@ object MiniaturaPermanente {
                 if (corte <= 0) continue
                 val relPasta = pasta.absolutePath.removePrefix(raizFundos.absolutePath).trim('/')
                 val midia = "/" + (if (relPasta.isEmpty()) "" else relPasta + "/") + semExt.substring(0, corte)
-                if (!File(midia).exists() && !naLixeira.contains(midia.substringAfterLast('/')) && volumeAcessivel(midia, volumes)) f.delete()
+                if (!File(midia).exists() && !naLixeira.contains(midia) && volumeAcessivel(midia, volumes)) f.delete()
             }
         }
         val pilhaGrade = ArrayDeque<File>()
