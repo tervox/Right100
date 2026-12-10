@@ -216,7 +216,6 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
             }
 
             videoSurfaceFrame.controller.settings.swallowDoubleTaps = true
-            videoSurfaceFrame.controller.settings.setDoubleTapEnabled(false)
             videoSurfaceFrame.controller.addOnStateChangeListener(object : GestureController.OnStateChangeListener {
                 override fun onStateChanged(state: State) {
                     if (!mHasVideoInitialZoom) {
