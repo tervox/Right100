@@ -1826,6 +1826,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     fun registrarRename(oldPath: String, newPath: String) {
         if (oldPath.isNotEmpty() && newPath.isNotEmpty() && oldPath != newPath) {
             renomeadosRecentes[oldPath] = newPath
+            unmarkRecentlyRemoved(listOf(newPath))
             renameGuardUntil = System.currentTimeMillis() + 30000L
         }
     }

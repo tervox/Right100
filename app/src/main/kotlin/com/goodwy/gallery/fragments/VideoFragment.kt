@@ -111,6 +111,8 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
 
     private var mExoPlayer: ExoPlayer? = null
     private var mVideoSize = Point(1, 1)
+    private var mLastPlayerVideoWidth = 0
+    private var mLastPlayerVideoHeight = 0
     // Thread dedicada para o timer do seekbar: evita 60 callbacks/s no main thread
     // enquanto o decoder de vídeo está rodando na mesma prioridade.
     private var mTimerHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -207,7 +209,7 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
                 updatePlayerMuteState(showToast = true)
             }
 
-            videoSurfaceFrame.controller.settings.swallowDoubleTaps = true
+            videoSurfaceFrame.controller.settings.swallowDoubleTaps = false
             videoSurfaceFrame.controller.addOnStateChangeListener(object : GestureController.OnStateChangeListener {
                 override fun onStateChanged(state: State) {
                     if (!mHasVideoInitialZoom) {
@@ -283,7 +285,7 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
                         mMainHandler.removeCallbacks(it)
                         mPendingInstantTap = null
                     }
-                    handleDoubleTap(e.rawX)
+                    // O GestureController trata o zoom; duplo toque não pausa o vídeo.
                     return true
                 }
             })
@@ -393,8 +395,8 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
         setupVideoDuration()
         if (mStoredRememberLastVideoPosition) restoreLastVideoSavedPosition()
 
-        mVolumeController = VolumeController(context) { isMuted ->
-            if (mMuteInit) { mConfig.muteVideos = isMuted; updatePlayerMuteState() }
+        mVolumeController = VolumeController(context) { _ ->
+            updatePlayerMuteState()
         }
 
         return mView
@@ -556,7 +558,14 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
                 when (state) { Player.STATE_READY -> videoPrepared(); Player.STATE_ENDED -> videoCompleted() }
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                mVideoSize.x = videoSize.width; mVideoSize.y = (videoSize.height / videoSize.pixelWidthHeightRatio).toInt(); setVideoSize()
+                val width = videoSize.width
+                val height = (videoSize.height / videoSize.pixelWidthHeightRatio).toInt()
+                if (width == mLastPlayerVideoWidth && height == mLastPlayerVideoHeight) return
+                mLastPlayerVideoWidth = width
+                mLastPlayerVideoHeight = height
+                mVideoSize.x = width
+                mVideoSize.y = height
+                setVideoSize()
             }
             override fun onPlayerErrorChanged(error: PlaybackException?) {
                 binding.errorMessageHolder.errorMessage.apply {

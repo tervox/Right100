@@ -712,7 +712,7 @@ class DirectoryAdapter(
             val dir = getFirstSelectedItem() ?: return
             val path = dir.path
             val drawable = resources.getDrawable(R.drawable.shortcut_image).mutate()
-            val coverThumbnail = config.parseAlbumCovers().firstOrNull { it.tmb == dir.path }?.tmb ?: dir.tmb
+            val coverThumbnail = config.parseAlbumCovers().firstOrNull { it.path == dir.path }?.tmb ?: dir.tmb
             activity.getShortcutImage(coverThumbnail, drawable) {
                 val intent = Intent(activity, MediaActivity::class.java)
                 intent.action = Intent.ACTION_VIEW
@@ -1004,11 +1004,13 @@ class DirectoryAdapter(
         val isSelected = selectedKeys.contains(directory.path.hashCode())
         bindItem(view).apply {
             dirPath?.text = "${directory.path.substringBeforeLast("/")}/"
+            val thumbnailPath =
+                capasAtuais().firstOrNull { it.path == directory.path }?.tmb ?: directory.tmb
             val thumbnailType = when {
-                directory.tmb.isVideoFast() -> TYPE_VIDEOS
-                directory.tmb.isGif() -> TYPE_GIFS
-                directory.tmb.isRawFast() -> TYPE_RAWS
-                directory.tmb.isSvg() -> TYPE_SVGS
+                thumbnailPath.isVideoFast() -> TYPE_VIDEOS
+                thumbnailPath.isGif() -> TYPE_GIFS
+                thumbnailPath.isRawFast() -> TYPE_RAWS
+                thumbnailPath.isSvg() -> TYPE_SVGS
                 else -> TYPE_IMAGES
             }
 
@@ -1060,12 +1062,12 @@ class DirectoryAdapter(
                         else -> R.drawable.placeholder_square
                     }
                 )
-                val thumbnailKey = "${directory.path}|${directory.tmb}"
+                val thumbnailKey = "${directory.path}|$thumbnailPath"
                 dirThumbnail.tag = thumbnailKey
 
                 activity.loadImage(
                     type = thumbnailType,
-                    path = directory.tmb,
+                    path = thumbnailPath,
                     target = dirThumbnail,
                     horizontalScroll = scrollHorizontally,
                     animateGifs = animateGifs,
@@ -1078,7 +1080,7 @@ class DirectoryAdapter(
                     // assinatura, mudar a capa passa a ser chave nova e o Glide rele do disco.
                     signature = ObjectKey(
                         "directory-thumbnail-v11-${directory.getKey()}-"
-                            + (capasAtuais().firstOrNull { it.path == directory.path }?.tmb ?: "")
+                            + thumbnailPath
                     ),
                     columnCount = config.dirColumnCnt,
                     onError = {

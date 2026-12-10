@@ -65,11 +65,8 @@ open class PhotoVideoActivity : BaseViewerActivity(), ViewPagerFragment.Fragment
             checkIntent(savedInstanceState)
         }
 
-        mVolumeController = VolumeController(this) { isMuted ->
-            if (mMuteInit) {
-                config.muteVideos = isMuted
-                updatePlayerMuteState()
-            }
+        mVolumeController = VolumeController(this) { _ ->
+            updatePlayerMuteState()
         }
     }
 

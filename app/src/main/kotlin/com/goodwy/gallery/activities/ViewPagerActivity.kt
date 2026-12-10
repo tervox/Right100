@@ -659,6 +659,7 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
             val origemOriginal = pendingRenamedPaths.entries
                 .firstOrNull { it.value == oldPath }?.key ?: oldPath
             pendingRenamedPaths[origemOriginal] = newPath
+            MediaActivity.unmarkRecentlyRemoved(listOf(newPath))
             medium.path = newPath
             medium.name = newPath.getFilenameFromPath()
             // A lista do pager continuava com o caminho ANTIGO depois do rename. O item

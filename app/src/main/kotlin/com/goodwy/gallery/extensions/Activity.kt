@@ -747,17 +747,21 @@ private fun BaseSimpleActivity.directCopyMoveFiles(
         }
         if (touched.isNotEmpty()) {
             try {
-                // Espera o sistema indexar os arquivos (ate 6 s) ANTES de atualizar as telas. Antes a
-                // lista era relida na hora, com o MediaStore ainda desatualizado: o arquivo aparecia e
-                // sumia, e as vezes nao aparecia mais.
-                val latch = java.util.concurrent.CountDownLatch(touched.size)
-                val scanStart = System.currentTimeMillis()
-                android.media.MediaScannerConnection.scanFile(applicationContext, touched.toTypedArray(), null) { p, u ->
-                    Right100Diag.add("indexacao: " + p + " -> " + (u?.toString() ?: "SEM LINHA no MediaStore"))
-                    latch.countDown()
+                // A indexacao continua em segundo plano. Nao bloquear a confirmacao do movimento
+                // esperando callbacks de caminhos de origem que ja foram renomeados ou removidos.
+                val pathsToScan = touched.distinct().filter { File(it).exists() }
+                if (pathsToScan.isNotEmpty()) {
+                    android.media.MediaScannerConnection.scanFile(
+                        applicationContext,
+                        pathsToScan.toTypedArray(),
+                        null
+                    ) { path, uri ->
+                        Right100Diag.add(
+                            "indexacao: " + path + " -> " +
+                                (uri?.toString() ?: "SEM LINHA no MediaStore")
+                        )
+                    }
                 }
-                val finished = latch.await(6, java.util.concurrent.TimeUnit.SECONDS)
-                Right100Diag.add("indexacao " + (if (finished) "concluida" else "NAO concluiu em 6 s") + " em " + (System.currentTimeMillis() - scanStart) + " ms (" + touched.size + " caminhos)")
             } catch (_: Throwable) {
             }
         }

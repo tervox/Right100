@@ -351,6 +351,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             // sumia e a lista nao tinha mudado.
             binding.directoriesRefreshLayout.isRefreshing = true
             mPendingSwipeRefresh = true
+            mFolderMtimes.clear()
+            mLastFolderKeys = null
             if (mScanRunning && android.os.SystemClock.elapsedRealtime() - mScanStartedAt < 120_000L) {
                 return@setOnRefreshListener
             }
@@ -1682,7 +1684,24 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                     val emptyScans = (mEmptyScanCounts[directory.path] ?: 0) + 1
                     mEmptyScanCounts[directory.path] = emptyScans
                     com.goodwy.gallery.App.logGesture("DIRDIAG pasta sem midia na varredura n=" + emptyScans + " path=" + directory.path)
-                    if (emptyScans < 2 && !reliableListing) {
+                    val diskConfirmsEmpty = try {
+                        val filter = config.filterMedia
+                        val files = File(directory.path).listFiles()
+                        files != null && !files.any { file ->
+                            file.isFile &&
+                                (config.shouldShowHidden || !file.name.startsWith('.')) &&
+                                (
+                                    (file.isImageFast() && filter and TYPE_IMAGES != 0) ||
+                                    (file.isVideoFast() && filter and TYPE_VIDEOS != 0) ||
+                                    (file.isGif() && filter and TYPE_GIFS != 0) ||
+                                    (file.isRawFast() && filter and TYPE_RAWS != 0) ||
+                                    (file.isSvg() && filter and TYPE_SVGS != 0)
+                                )
+                        }
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (emptyScans < 2 && !reliableListing && !diskConfirmsEmpty) {
                         continue
                     }
                 } else if (curMedia.isNotEmpty()) {
@@ -2666,14 +2685,20 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 android11Files = null
             )
 
-            var curMedia = listFolder()
-            if (curMedia.isEmpty() && dirFile.exists()) {
-                // Pasta vazia pode ser momentanea (outro app esta movendo/copiando): confere de novo.
-                Thread.sleep(400)
-                curMedia = listFolder()
-            }
-
             val existing = mLatestDirs.firstOrNull { it.path == path }
+            var curMedia = listFolder()
+            var tentativasVazias = 0
+            val maxTentativasVazias = if (existing == null) 5 else 1
+            while (
+                curMedia.isEmpty() &&
+                dirFile.isDirectory &&
+                tentativasVazias < maxTentativasVazias
+            ) {
+                // Pasta nova pode aparecer antes de o MediaStore terminar a indexacao.
+                Thread.sleep(if (existing == null) 500L else 400L)
+                curMedia = listFolder()
+                tentativasVazias++
+            }
             // A mudanca desta pasta e aplicada, na thread da tela, sobre a lista MAIS RECENTE. Antes
             // partia de uma copia tirada aqui: se uma varredura completa terminasse enquanto isto
             // rodava, esta copia velha sobrescrevia o resultado dela e pastas saiam e voltavam.

@@ -87,6 +87,8 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     private var mUri: Uri? = null
     private var mExoPlayer: ExoPlayer? = null
     private var mVideoSize = Point(0, 0)
+    private var mLastPlayerVideoWidth = 0
+    private var mLastPlayerVideoHeight = 0
     private var mTimerHandler = Handler()
     // Ultimo seek de previa (arrasto da barra ou deslize horizontal). Existe para limitar
     // a ARRASTO_PREVIA_MS em vez de um seek por pixel.
@@ -259,7 +261,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         }
 
         binding.videoSurfaceFrame.setOnClickListener { toggleFullscreen() }
-        binding.videoSurfaceFrame.controller.settings.swallowDoubleTaps = true
+        binding.videoSurfaceFrame.controller.settings.swallowDoubleTaps = false
 
         binding.bottomVideoTimeHolder.videoNextFile.beVisibleIf(
             !hidePlayPause && intent.getBooleanExtra(SHOW_NEXT_ITEM, false)
@@ -274,7 +276,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         val gestureDetector =
             GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDoubleTap(e: MotionEvent): Boolean {
-                    handleDoubleTap(e.rawX)
+                    // O GestureController trata o zoom; duplo toque não pausa o vídeo.
                     return true
                 }
             })
@@ -329,8 +331,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         }
 
         mDragThreshold = DRAG_THRESHOLD * resources.displayMetrics.density
-        mVolumeController = VolumeController(this) { isMuted ->
-            config.muteVideos = isMuted
+        mVolumeController = VolumeController(this) { _ ->
             updatePlayerMuteState()
         }
     }
@@ -426,8 +427,13 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                mVideoSize.x = videoSize.width
-                mVideoSize.y = videoSize.height
+                val width = videoSize.width
+                val height = videoSize.height
+                if (width == mLastPlayerVideoWidth && height == mLastPlayerVideoHeight) return
+                mLastPlayerVideoWidth = width
+                mLastPlayerVideoHeight = height
+                mVideoSize.x = width
+                mVideoSize.y = height
                 setVideoSize()
             }
 
