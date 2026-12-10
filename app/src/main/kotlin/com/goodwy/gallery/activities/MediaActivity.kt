@@ -511,9 +511,11 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     private fun scheduleLiveRefresh() {
         com.goodwy.gallery.extensions.Right100Diag.add("pasta " + mPath + ": pedido de atualizacao (ja agendado=" + mLivePending + ")")
-        if (mLivePending) return
+        // Debounce de verdade: cada aviso reinicia o prazo. O prazo anterior começava
+        // a varredura 120 ms após o primeiro aviso da rajada, no meio de renames em lote.
         mLivePending = true
-        mLiveHandler.postDelayed(mLiveRefreshRunnable, 120L)
+        mLiveHandler.removeCallbacks(mLiveRefreshRunnable)
+        mLiveHandler.postDelayed(mLiveRefreshRunnable, 1200L)
     }
 
     private fun onMediaStoreChanged(uri: android.net.Uri?) {
