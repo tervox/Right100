@@ -433,18 +433,25 @@ object MiniaturaPermanente {
      * restaurar continua instantaneo. Consulta as duas lixeiras conhecidas do app: a privada
      * (files/.trash) e a publica (.right100_trash).
      */
+    private data class ResultadoOrfas(
+        val removidos: Int,
+        val checados: Int,
+        val bytesRemovidos: Long
+    )
+
     fun limparOrfas(context: Context, limite: Int = 800): Int =
-        limparOrfasDetalhado(context, limite).first
+        limparOrfasDetalhado(context, limite).removidos
 
     /**
      * Mesmo trabalho do limparOrfas, mas devolve tambem quantos arquivos foram CHECADOS:
      * e' isso que diz se a passada percorreu a arvore inteira ou parou no limite. O
      * limparOrfasCompleto usa isso para saber quando parar de repetir.
      */
-    fun limparOrfasDetalhado(context: Context, limite: Int = 800): Pair<Int, Int> {
+    private fun limparOrfasDetalhado(context: Context, limite: Int = 800): ResultadoOrfas {
         val naLixeira = caminhosNaLixeira(context)
         var checados = 0
         var removidos = 0
+        var bytesRemovidos = 0L
         val removidosCaminhos = ArrayList<String>()
         val raizStr = raiz(context).absolutePath.trimEnd('/')
         val volumes = HashMap<String, Boolean>()
@@ -469,7 +476,11 @@ object MiniaturaPermanente {
                 // Fundos da geracao anterior (".fundo.webp") nao sao mais servidos:
                 // o sufixo mudou para ".fundo2". Apagar em vez de deixar ocupando espaco.
                 if (REGEX_FUNDO.containsMatchIn(f.name) && !f.name.endsWith(SUFIXO_FUNDO + ".webp")) {
-                    f.delete()
+                    val bytes = f.length()
+                    if (f.delete()) {
+                        removidos++
+                        bytesRemovidos += bytes
+                    }
                     continue
                 }
                 if (!f.name.endsWith(".webp")) continue
@@ -482,8 +493,11 @@ object MiniaturaPermanente {
                 val semExtensao = f.name.removeSuffix(".webp").removeSuffix(SUFIXO_FUNDO)
                 val corte = semExtensao.lastIndexOf('@')
                 if (corte <= 0) {
-                    f.delete()
-                    removidos++
+                    val bytes = f.length()
+                    if (f.delete()) {
+                        removidos++
+                        bytesRemovidos += bytes
+                    }
                     continue
                 }
                 val base = semExtensao.substring(0, corte)
@@ -497,8 +511,12 @@ object MiniaturaPermanente {
                 val sumiuDeVez = !original.isFile && !naLixeira.contains(caminhoOriginal)
                 val mudou = mtime > 0 && original.isFile && original.lastModified() != mtime
                 if (sumiuDeVez || mudou) {
-                    if (f.delete()) removidosCaminhos.add(caminhoOriginal)
-                    removidos++
+                    val bytes = f.length()
+                    if (f.delete()) {
+                        removidosCaminhos.add(caminhoOriginal)
+                        removidos++
+                        bytesRemovidos += bytes
+                    }
                 }
             }
         }
@@ -510,7 +528,7 @@ object MiniaturaPermanente {
             } catch (_: Exception) {
             }
         }
-        return Pair(removidos, checados)
+        return ResultadoOrfas(removidos, checados, bytesRemovidos)
     }
 
     /**
@@ -681,10 +699,20 @@ object MiniaturaPermanente {
     }
 
     // Fundos de midias que nao existem mais; e fundos antigos que ficaram na pasta da grade.
-    private fun limparFundosOrfaos(context: Context) {
+    private fun limparFundosOrfaos(context: Context): Pair<Int, Long> {
         val naLixeira = caminhosNaLixeira(context)
         val raizFundos = fundosRaiz(context)
         val volumes = HashMap<String, Boolean>()
+        var fundosRemovidos = 0
+        var bytesRemovidos = 0L
+
+        fun apagar(f: File) {
+            val bytes = f.length()
+            if (f.delete()) {
+                fundosRemovidos++
+                bytesRemovidos += bytes
+            }
+        }
         val pilha = ArrayDeque<File>()
         pilha.addLast(raizFundos)
         while (pilha.isNotEmpty()) {
@@ -696,7 +724,7 @@ object MiniaturaPermanente {
                 }
                 if (!f.name.endsWith(SUFIXO_FUNDO + ".webp")) {
                     // Geracao antiga (".fundo10.webp"...): nunca mais e' servida, so' ocupa espaco.
-                    if (REGEX_FUNDO.containsMatchIn(f.name)) f.delete()
+                    if (REGEX_FUNDO.containsMatchIn(f.name)) apagar(f)
                     continue
                 }
                 val semExt = f.name.removeSuffix(".webp").removeSuffix(SUFIXO_FUNDO)
@@ -704,7 +732,7 @@ object MiniaturaPermanente {
                 if (corte <= 0) continue
                 val relPasta = pasta.absolutePath.removePrefix(raizFundos.absolutePath).trim('/')
                 val midia = "/" + (if (relPasta.isEmpty()) "" else relPasta + "/") + semExt.substring(0, corte)
-                if (!File(midia).exists() && !naLixeira.contains(midia) && volumeAcessivel(midia, volumes)) f.delete()
+                if (!File(midia).exists() && !naLixeira.contains(midia) && volumeAcessivel(midia, volumes)) apagar(f)
             }
         }
         val pilhaGrade = ArrayDeque<File>()
@@ -713,9 +741,10 @@ object MiniaturaPermanente {
             val pasta = pilhaGrade.removeLast()
             for (f in pasta.listFiles() ?: continue) {
                 if (f.isDirectory) pilhaGrade.addLast(f)
-                else if (f.name.endsWith(SUFIXO_FUNDO + ".webp")) f.delete()
+                else if (f.name.endsWith(SUFIXO_FUNDO + ".webp")) apagar(f)
             }
         }
+        return Pair(fundosRemovidos, bytesRemovidos)
     }
 
     // Fundo do visualizador: a mesma requisicao (fonte, transformacao, tamanho) e' usada ao
@@ -799,16 +828,31 @@ object MiniaturaPermanente {
     }
 
     fun limparOrfasCompleto(context: Context, limitePorPassada: Int = Int.MAX_VALUE, maxPassadas: Int = 1): Int {
-        var total = 0
+        val inicio = System.currentTimeMillis()
+        var totalMiniaturas = 0
+        var totalBytesMiniaturas = 0L
+        var totalChecados = 0
         var passada = 0
+
         while (passada < maxPassadas) {
             val r = limparOrfasDetalhado(context, limitePorPassada)
-            total += r.first
+            totalMiniaturas += r.removidos
+            totalBytesMiniaturas += r.bytesRemovidos
+            totalChecados += r.checados
             passada++
-            if (r.second < limitePorPassada) break
+            if (r.checados < limitePorPassada) break
         }
-        limparFundosOrfaos(context)
-        return total
+
+        val fundos = limparFundosOrfaos(context)
+        com.goodwy.gallery.extensions.Right100Diag.add(
+            "cache: varredura concluida miniaturas=" + totalMiniaturas +
+                " bytesMiniaturas=" + totalBytesMiniaturas +
+                " fundos=" + fundos.first +
+                " bytesFundos=" + fundos.second +
+                " checados=" + totalChecados +
+                " ms=" + (System.currentTimeMillis() - inicio)
+        )
+        return totalMiniaturas
     }
 
     /**

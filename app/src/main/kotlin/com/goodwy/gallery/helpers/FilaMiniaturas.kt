@@ -365,9 +365,12 @@ object FilaMiniaturas {
     private var limpezaOrfasRodando = false
     private var limpezaOrfasPendente = false
 
-    private fun limparOrfasAposMudanca(contexto: Context) {
+    private fun limparOrfasAposMudanca(contexto: Context, motivo: String) {
         synchronized(limpezaOrfasLock) {
             if (limpezaOrfasRodando) {
+                if (!limpezaOrfasPendente) {
+                    diag("cache: aviso agrupado durante uma limpeza")
+                }
                 limpezaOrfasPendente = true
                 return
             }
@@ -375,12 +378,15 @@ object FilaMiniaturas {
         }
 
         consultor.execute {
+            var origem = motivo
             while (true) {
+                diag("cache: limpeza iniciada origem=" + origem)
                 try {
-                    val apagadas = MiniaturaPermanente.limparOrfasCompleto(contexto)
-                    if (apagadas > 0) diag("miniaturas: orfas removidas=" + apagadas)
-                } catch (_: Throwable) {
+                    MiniaturaPermanente.limparOrfasCompleto(contexto)
+                } catch (e: Throwable) {
+                    diag("cache: falha na limpeza tipo=" + e.javaClass.simpleName)
                 }
+                diag("cache: limpeza encerrada origem=" + origem)
 
                 val repetir = synchronized(limpezaOrfasLock) {
                     if (limpezaOrfasPendente) {
@@ -392,6 +398,7 @@ object FilaMiniaturas {
                     }
                 }
                 if (!repetir) break
+                origem = "aviso agrupado"
             }
         }
     }
@@ -411,16 +418,18 @@ object FilaMiniaturas {
             val principal = android.os.Handler(android.os.Looper.getMainLooper())
             val obs = object : android.database.ContentObserver(principal) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    limparOrfasAposMudanca(contexto)
+                    diag("cache: aviso recebido do MediaStore")
+                    limparOrfasAposMudanca(contexto, "MediaStore")
                 }
             }
             contexto.contentResolver.registerContentObserver(
                 MediaStore.Files.getContentUri("external"), true, obs
             )
             observador = obs
+            diag("cache: observador do MediaStore registrado")
 
             // Recupera exclusoes ocorridas enquanto o app estava fechado.
-            limparOrfasAposMudanca(contexto)
+            limparOrfasAposMudanca(contexto, "inicio do app")
         } catch (_: Throwable) {
         }
     }
