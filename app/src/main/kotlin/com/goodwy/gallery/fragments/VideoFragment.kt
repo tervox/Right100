@@ -93,6 +93,12 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     private var mHasVideoInitialZoom = false
     private var mVideoInitialZoom = 1f
     private var mCurrentVideoZoom = 1f
+    private var mDoubleTapDragActive = false
+    private var mDoubleTapDragMoved = false
+    private var mDoubleTapDragStartY = 0f
+    private var mDoubleTapDragLastY = 0f
+    private var mDoubleTapDragX = 0f
+    private var mDoubleTapDragPivotY = 0f
     private var mWasFragmentInit = false
     private var mIsPanorama = false
     private var mIsFragmentVisible = false
@@ -209,7 +215,8 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
                 updatePlayerMuteState(showToast = true)
             }
 
-            videoSurfaceFrame.controller.settings.swallowDoubleTaps = false
+            videoSurfaceFrame.controller.settings.swallowDoubleTaps = true
+            videoSurfaceFrame.controller.settings.setDoubleTapEnabled(false)
             videoSurfaceFrame.controller.addOnStateChangeListener(object : GestureController.OnStateChangeListener {
                 override fun onStateChanged(state: State) {
                     if (!mHasVideoInitialZoom) {
@@ -285,7 +292,12 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
                         mMainHandler.removeCallbacks(it)
                         mPendingInstantTap = null
                     }
-                    // O GestureController trata o zoom; duplo toque não pausa o vídeo.
+                    mDoubleTapDragActive = true
+                    mDoubleTapDragMoved = false
+                    mDoubleTapDragStartY = e.y
+                    mDoubleTapDragLastY = e.y
+                    mDoubleTapDragX = e.x
+                    mDoubleTapDragPivotY = e.y
                     return true
                 }
             })
@@ -313,6 +325,40 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
                     com.goodwy.gallery.App.logGesture("videoSurfaceFrame gate hasInitialZoom=%b zoomedOut=%b currentZoom=%.3f initialZoom=%.3f isLongPress=%b".format(mHasVideoInitialZoom, zoomedOut, mCurrentVideoZoom, mVideoInitialZoom, mIsLongPressActive))
                 }
+                // O segundo toque só controla o zoom se houver arrasto vertical.
+                if (mDoubleTapDragActive) {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_MOVE -> {
+                            val deltaY = event.y - mDoubleTapDragLastY
+                            if (abs(event.y - mDoubleTapDragStartY) > mTouchSlop) {
+                                mDoubleTapDragMoved = true
+                            }
+                            if (mDoubleTapDragMoved && abs(deltaY) >= 1f) {
+                                val controller = videoSurfaceFrame.controller
+                                val state = controller.state
+                                val zoomInicial = if (mHasVideoInitialZoom) mVideoInitialZoom else state.zoom
+                                val zoomMaximo = maxOf(zoomInicial * 3f, zoomInicial + 1f)
+                                val altura = videoSurfaceFrame.height.coerceAtLeast(1)
+                                val fator = kotlin.math.exp((-deltaY / altura) * 2.5f).toFloat()
+                                val novoZoom = (state.zoom * fator).coerceIn(zoomInicial, zoomMaximo)
+                                state.zoomTo(novoZoom, mDoubleTapDragX, mDoubleTapDragPivotY)
+                                controller.updateState()
+                                mDoubleTapDragLastY = event.y
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            val arrastou = mDoubleTapDragMoved
+                            mDoubleTapDragActive = false
+                            mDoubleTapDragMoved = false
+                            mPendingInstantTap?.let { mMainHandler.removeCallbacks(it) }
+                            mPendingInstantTap = null
+                            if (!arrastou && event.actionMasked == MotionEvent.ACTION_UP) {
+                                handleDoubleTap(event.rawX)
+                            }
+                        }
+                    }
+                }
+
                 // handleEvent precisa receber o ciclo inteiro do toque.
                 // O zoom e validado dentro da decisao de fechamento, evitando
                 // perder ACTION_DOWN/UP/CANCEL enquanto o zoom assenta.
@@ -971,6 +1017,7 @@ fun onBecameVisible() {
     mIsFragmentVisible = true
     mBecameVisibleAt = android.os.SystemClock.uptimeMillis()
     if (!::mConfig.isInitialized) return
+    updatePlayerMuteState()
     // O item pode virar primário antes do callback da TextureView. Se a superfície
     // já estiver disponível, prepare o player agora para que o primeiro toque não
     // seja perdido durante o efeito de transição.
