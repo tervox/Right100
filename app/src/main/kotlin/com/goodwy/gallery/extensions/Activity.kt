@@ -1332,7 +1332,7 @@ private fun BaseSimpleActivity.emptyTheRecycleBinInterno(callback: (() -> Unit)?
                 val restantes = com.goodwy.gallery.helpers.MiniaturaPermanente.limparOrfasCompleto(applicationContext)
                 Right100Diag.add(
                     "lixeira esvaziada: itens=" + quantos + " originais=" + originais.size +
-                        " miniaturas apagadas=" + apagadas + " orfas restantes=" + restantes +
+                        " miniaturas apagadas=" + apagadas + " orfas adicionais apagadas=" + restantes +
                         " em " + (android.os.SystemClock.elapsedRealtime() - tLimpeza) + " ms"
                 )
             } catch (e: Exception) {

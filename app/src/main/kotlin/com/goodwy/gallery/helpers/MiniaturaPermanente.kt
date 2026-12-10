@@ -34,6 +34,7 @@ object MiniaturaPermanente {
     private const val RAIO_FUNDO = 30
     private const val SUFIXO_FUNDO = ".fundo11"
     private val REGEX_FUNDO = Regex("\\.fundo\\d*\\.webp$")
+    private val REGEX_ARQUIVO_CACHE = Regex(".+@\\d+(?:\\.fundo\\d*)?\\.webp$")
 
     private var limpezaVersaoFeita = false
     // A pasta da versao so e' criada uma vez por processo; a escrita garante o caminho.
@@ -433,6 +434,40 @@ object MiniaturaPermanente {
      * restaurar continua instantaneo. Consulta as duas lixeiras conhecidas do app: a privada
      * (files/.trash) e a publica (.right100_trash).
      */
+    private fun modificadosNoMediaStore(context: Context): HashMap<String, Long>? {
+        val uri = MediaStore.Files.getContentUri("external")
+        val projecao = arrayOf(
+            MediaStore.Files.FileColumns.DATA,
+            MediaStore.Files.FileColumns.DATE_MODIFIED
+        )
+        val cursor = try {
+            context.contentResolver.query(uri, projecao, null, null, null)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        val modificados = HashMap<String, Long>()
+        var colunasValidas = true
+        cursor.use { c ->
+            val colunaCaminho = c.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+            val colunaData = c.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+            if (colunaCaminho < 0 || colunaData < 0) {
+                colunasValidas = false
+            } else {
+                while (c.moveToNext()) {
+                    val caminho = try {
+                        if (c.isNull(colunaCaminho)) null else c.getString(colunaCaminho)
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    val data = try { c.getLong(colunaData) } catch (_: Exception) { 0L }
+                    modificados[caminho] = data
+                }
+            }
+        }
+        return if (colunasValidas) modificados else null
+    }
+
     private data class ResultadoOrfas(
         val removidos: Int,
         val checados: Int,
@@ -447,7 +482,11 @@ object MiniaturaPermanente {
      * e' isso que diz se a passada percorreu a arvore inteira ou parou no limite. O
      * limparOrfasCompleto usa isso para saber quando parar de repetir.
      */
-    private fun limparOrfasDetalhado(context: Context, limite: Int = 800): ResultadoOrfas {
+    private fun limparOrfasDetalhado(
+        context: Context,
+        limite: Int = 800,
+        modificadosMediaStore: Map<String, Long>? = null
+    ): ResultadoOrfas {
         val naLixeira = caminhosNaLixeira(context)
         var checados = 0
         var removidos = 0
@@ -463,7 +502,9 @@ object MiniaturaPermanente {
             val filhos = try { pasta.listFiles() } catch (_: Exception) { null } ?: continue
             for (f in filhos) {
                 if (checados >= limite) break
-                if (f.isDirectory) {
+                // Arquivos de cache têm nome canonico com @mtime; para eles nao e necessario
+                // chamar isDirectory, que fazia milhares de consultas de metadados no disco.
+                if (!REGEX_ARQUIVO_CACHE.matches(f.name) && f.isDirectory) {
                     pilha.addLast(f)
                     continue
                 }
@@ -506,10 +547,23 @@ object MiniaturaPermanente {
                 val caminhoOriginal = "/" + (if (relativo.isEmpty()) "" else relativo + "/") + base
                 val original = File(caminhoOriginal)
 
+                val existeNoMediaStore = modificadosMediaStore?.containsKey(caminhoOriginal) == true
+                val existeNoDisco = if (existeNoMediaStore) true else original.isFile
+
                 // Volume fora do ar (SD ejetado, OTG removido): nao e' midia que sumiu.
-                if (!original.isFile && !volumeAcessivel(caminhoOriginal, volumes)) continue
-                val sumiuDeVez = !original.isFile && !naLixeira.contains(caminhoOriginal)
-                val mudou = mtime > 0 && original.isFile && original.lastModified() != mtime
+                if (!existeNoDisco && !volumeAcessivel(caminhoOriginal, volumes)) continue
+
+                val sumiuDeVez = !existeNoDisco && !naLixeira.contains(caminhoOriginal)
+                val dataMediaStore = modificadosMediaStore?.get(caminhoOriginal) ?: 0L
+                val mudou = if (mtime <= 0L || !existeNoDisco) {
+                    false
+                } else if (existeNoMediaStore && dataMediaStore > 0L) {
+                    kotlin.math.abs(dataMediaStore - mtime / 1000L) > 1L
+                } else if (!existeNoMediaStore) {
+                    original.lastModified() != mtime
+                } else {
+                    false
+                }
                 if (sumiuDeVez || mudou) {
                     val bytes = f.length()
                     if (f.delete()) {
@@ -699,7 +753,10 @@ object MiniaturaPermanente {
     }
 
     // Fundos de midias que nao existem mais; e fundos antigos que ficaram na pasta da grade.
-    private fun limparFundosOrfaos(context: Context): Pair<Int, Long> {
+    private fun limparFundosOrfaos(
+        context: Context,
+        modificadosMediaStore: Map<String, Long>
+    ): Pair<Int, Long> {
         val naLixeira = caminhosNaLixeira(context)
         val raizFundos = fundosRaiz(context)
         val volumes = HashMap<String, Boolean>()
@@ -718,7 +775,7 @@ object MiniaturaPermanente {
         while (pilha.isNotEmpty()) {
             val pasta = pilha.removeLast()
             for (f in pasta.listFiles() ?: continue) {
-                if (f.isDirectory) {
+                if (!REGEX_ARQUIVO_CACHE.matches(f.name) && f.isDirectory) {
                     pilha.addLast(f)
                     continue
                 }
@@ -732,7 +789,28 @@ object MiniaturaPermanente {
                 if (corte <= 0) continue
                 val relPasta = pasta.absolutePath.removePrefix(raizFundos.absolutePath).trim('/')
                 val midia = "/" + (if (relPasta.isEmpty()) "" else relPasta + "/") + semExt.substring(0, corte)
-                if (!File(midia).exists() && !naLixeira.contains(midia) && volumeAcessivel(midia, volumes)) apagar(f)
+                val mtime = semExt.substringAfterLast('@').toLongOrNull() ?: -1L
+                val existeNoMediaStore = modificadosMediaStore.containsKey(midia)
+                val original = File(midia)
+                val existeNoDisco = if (existeNoMediaStore) true else original.isFile
+
+                val sumiuDeVez =
+                    !existeNoDisco &&
+                        !naLixeira.contains(midia) &&
+                        volumeAcessivel(midia, volumes)
+
+                val dataMediaStore = modificadosMediaStore[midia] ?: 0L
+                val mudou = if (mtime <= 0L || !existeNoDisco) {
+                    false
+                } else if (existeNoMediaStore && dataMediaStore > 0L) {
+                    kotlin.math.abs(dataMediaStore - mtime / 1000L) > 1L
+                } else if (!existeNoMediaStore) {
+                    original.lastModified() != mtime
+                } else {
+                    false
+                }
+
+                if (sumiuDeVez || mudou) apagar(f)
             }
         }
         val pilhaGrade = ArrayDeque<File>()
@@ -829,13 +907,21 @@ object MiniaturaPermanente {
 
     fun limparOrfasCompleto(context: Context, limitePorPassada: Int = Int.MAX_VALUE, maxPassadas: Int = 1): Int {
         val inicio = System.currentTimeMillis()
+        val modificadosMediaStore = modificadosNoMediaStore(context)
+        if (modificadosMediaStore == null) {
+            com.goodwy.gallery.extensions.Right100Diag.add(
+                "cache: limpeza cancelada; inventario MediaStore indisponivel"
+            )
+            return 0
+        }
+
         var totalMiniaturas = 0
         var totalBytesMiniaturas = 0L
         var totalChecados = 0
         var passada = 0
 
         while (passada < maxPassadas) {
-            val r = limparOrfasDetalhado(context, limitePorPassada)
+            val r = limparOrfasDetalhado(context, limitePorPassada, modificadosMediaStore)
             totalMiniaturas += r.removidos
             totalBytesMiniaturas += r.bytesRemovidos
             totalChecados += r.checados
@@ -843,7 +929,7 @@ object MiniaturaPermanente {
             if (r.checados < limitePorPassada) break
         }
 
-        val fundos = limparFundosOrfaos(context)
+        val fundos = limparFundosOrfaos(context, modificadosMediaStore)
         com.goodwy.gallery.extensions.Right100Diag.add(
             "cache: varredura concluida miniaturas=" + totalMiniaturas +
                 " bytesMiniaturas=" + totalBytesMiniaturas +
