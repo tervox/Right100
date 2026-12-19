@@ -84,6 +84,15 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     private var mRandomTransformerAppliedForGesture = false
     private var mDeleteInProgress = false
 
+    private data class PendingTrashMove(
+        val medium: Medium,
+        val path: String,
+        val position: Int
+    )
+
+    private val pendingTrashMoves = java.util.ArrayDeque<PendingTrashMove>()
+    private var trashMoveInProgress = false
+
     private val binding by viewBinding(ActivityMediumBinding::inflate)
 
     override val contentHolder: ViewGroup
@@ -561,47 +570,65 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
     private fun deleteCurrentFile(skipRecycleBin: Boolean) {
         if (mDeleteInProgress) return
         val medium = getCurrentMedium() ?: return
-        mDeleteInProgress = true
-        binding.bottomActions.bottomDelete.isEnabled = false
-        binding.mediumViewerToolbar.menu.findItem(R.id.menu_delete)?.isEnabled = false
-        (getCurrentFragment() as? VideoFragment)?.releasePlayerForFileOp()
         val path = medium.path
         val fileDirItem = medium.toFileDirItem()
-
         val posRemovido = mPos
+        val moverParaLixeira = config.useRecycleBin && !skipRecycleBin && !medium.getIsInRecycleBin()
 
-        if (config.useRecycleBin && !skipRecycleBin && !medium.getIsInRecycleBin()) {
-            // PASSA PARA A PROXIMA AGORA. O player do video ja foi liberado algumas linhas
-            // acima; a copia para a lixeira privada roda atras e pode levar segundos.
+        (getCurrentFragment() as? VideoFragment)?.releasePlayerForFileOp()
+
+        if (moverParaLixeira) {
+            // A tela avanca imediatamente e o botao continua ativo. As operacoes de disco
+            // ficam em fila, uma por vez, para aceitar o proximo toque sem copiar em paralelo.
+            pendingTrashMoves.addLast(PendingTrashMove(medium, path, posRemovido))
             try {
                 onCurrentFileRemoved()
             } catch (e: Exception) {
                 toast("visualizador: falha ao atualizar apos excluir: " + e.message)
             }
-            movePathsInRecycleBin(arrayListOf(path)) { success ->
-                runOnUiThread {
-                    mDeleteInProgress = false
-                    binding.bottomActions.bottomDelete.isEnabled = true
-                    binding.mediumViewerToolbar.menu.findItem(R.id.menu_delete)?.isEnabled = true
-                    if (!success) {
-                        // Nao foi para a lixeira: devolve a midia a tela na posicao original
-                        // e libera o path do filtro de removidos recentemente.
-                        pendingRemovedPaths.remove(path)
-                        MediaActivity.unmarkRecentlyRemoved(arrayListOf(path))
-                        devolverMidiaRemovida(medium, posRemovido)
+            processNextTrashMove()
+            return
+        }
+
+        // Exclusao permanente continua protegida contra toques duplicados durante a operacao.
+        mDeleteInProgress = true
+        binding.bottomActions.bottomDelete.isEnabled = false
+        binding.mediumViewerToolbar.menu.findItem(R.id.menu_delete)?.isEnabled = false
+
+        tryDeleteFileDirItem(fileDirItem, false, true) { success ->
+            runOnUiThread {
+                mDeleteInProgress = false
+                binding.bottomActions.bottomDelete.isEnabled = true
+                binding.mediumViewerToolbar.menu.findItem(R.id.menu_delete)?.isEnabled = true
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (success) onCurrentFileRemoved()
+                else toast(com.goodwy.commons.R.string.unknown_error_occurred)
+            }
+        }
+    }
+
+    private fun processNextTrashMove() {
+        if (trashMoveInProgress || pendingTrashMoves.isEmpty()) return
+
+        trashMoveInProgress = true
+        val move = pendingTrashMoves.removeFirst()
+        movePathsInRecycleBin(arrayListOf(move.path)) { success ->
+            runOnUiThread {
+                trashMoveInProgress = false
+
+                if (!success) {
+                    pendingRemovedPaths.remove(move.path)
+                    MediaActivity.unmarkRecentlyRemoved(arrayListOf(move.path))
+                    if (!isFinishing && !isDestroyed) {
+                        devolverMidiaRemovida(move.medium, move.position)
                         toast(com.goodwy.commons.R.string.unknown_error_occurred)
                     }
                 }
-            }
-        } else {
-            tryDeleteFileDirItem(fileDirItem, false, true) { success ->
-                runOnUiThread {
-                    mDeleteInProgress = false
-                    binding.bottomActions.bottomDelete.isEnabled = true
-                    binding.mediumViewerToolbar.menu.findItem(R.id.menu_delete)?.isEnabled = true
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    if (success) onCurrentFileRemoved()
-                    else toast(com.goodwy.commons.R.string.unknown_error_occurred)
+
+                if (pendingTrashMoves.isNotEmpty()) {
+                    processNextTrashMove()
+                } else if (mMediums.isEmpty() && !isFinishing && !isDestroyed) {
+                    finish()
                 }
             }
         }
@@ -615,7 +642,10 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
         val removedPath = mMediums[mPos].path
         pendingRemovedPaths.add(removedPath)
         mMediums.removeAt(mPos)
-        if (mMediums.isEmpty()) { finish(); return }
+        if (mMediums.isEmpty()) {
+            if (!trashMoveInProgress && pendingTrashMoves.isEmpty()) finish()
+            return
+        }
         if (mPos >= mMediums.size) mPos = mMediums.size - 1
         // Remontar o adapter realinha as posicoes dos fragmentos a lista nova. Com
         // notifyDataSetChanged(), um FragmentStatePagerAdapter cujos fragmentos guardam a
