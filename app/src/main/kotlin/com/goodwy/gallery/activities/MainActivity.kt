@@ -1450,7 +1450,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
                 if (mPendingSwipeRefresh) {
                     mPendingSwipeRefresh = false
-                    runOnUiThread { binding.directoriesRefreshLayout.isRefreshing = false }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        binding.directoriesRefreshLayout.isRefreshing = false
+                    }
                 }
             }
         }

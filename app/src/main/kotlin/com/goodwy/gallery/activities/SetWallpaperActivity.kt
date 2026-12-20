@@ -28,8 +28,8 @@ class SetWallpaperActivity : BaseCropActivity() {
     private var aspectRatio = RATIO_PORTRAIT
     private var wallpaperFlag = -1
 
-    lateinit var uri: Uri
-    lateinit var wallpaperManager: WallpaperManager
+    var uri: Uri? = null
+    var wallpaperManager: WallpaperManager? = null
 
     private val binding by viewBinding(ActivitySetWallpaperBinding::inflate)
 
@@ -38,6 +38,7 @@ class SetWallpaperActivity : BaseCropActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        wallpaperManager = WallpaperManager.getInstance(this)
         setContentView(binding.root)
         setupEdgeToEdge(
             padBottomSystem = listOf(binding.activitySetWallpaperHolder)
@@ -88,16 +89,23 @@ class SetWallpaperActivity : BaseCropActivity() {
     }
 
     private fun handleImage(intent: Intent) {
-        uri = intent.data!!
-        if (uri.scheme != "file" && uri.scheme != "content") {
+        // A action ATTACH_DATA/SET_WALLPAPER e' publica: intent.data pode vir nula.
+        val imagem = intent.data
+        if (imagem == null) {
+            toast(R.string.unknown_file_location)
+            finish()
+            return
+        }
+        if (imagem.scheme != "file" && imagem.scheme != "content") {
             toast(R.string.unknown_file_location)
             finish()
             return
         }
 
+        uri = imagem
         wallpaperManager = WallpaperManager.getInstance(applicationContext)
         binding.cropImageView.apply {
-            setImageUriAsync(uri)
+            setImageUriAsync(imagem)
         }
 
         setupAspectRatio()
@@ -114,8 +122,9 @@ class SetWallpaperActivity : BaseCropActivity() {
     }
 
     private fun setupAspectRatio() {
-        var widthToUse = wallpaperManager.desiredMinimumWidth
-        val heightToUse = wallpaperManager.desiredMinimumHeight
+        val gerenciador = wallpaperManager ?: return
+        var widthToUse = gerenciador.desiredMinimumWidth
+        val heightToUse = gerenciador.desiredMinimumHeight
         if (widthToUse == heightToUse) {
             widthToUse /= 2
         }
@@ -152,14 +161,18 @@ class SetWallpaperActivity : BaseCropActivity() {
             return
         }
 
+        val gerenciador = wallpaperManager ?: run {
+            toast(com.goodwy.commons.R.string.unknown_error_occurred)
+            return
+        }
         toast(R.string.setting_wallpaper)
         ensureBackgroundThread {
-            val wantedHeight = wallpaperManager.desiredMinimumHeight
+            val wantedHeight = gerenciador.desiredMinimumHeight
             val ratio = wantedHeight / bitmap.height.toFloat()
             val wantedWidth = (bitmap.width * ratio).toInt()
             try {
                 val scaledBitmap = bitmap.scale(wantedWidth, wantedHeight)
-                wallpaperManager.setBitmap(scaledBitmap, null, true, wallpaperFlag)
+                gerenciador.setBitmap(scaledBitmap, null, true, wallpaperFlag)
                 setResult(RESULT_OK)
             } catch (_: OutOfMemoryError) {
                 toast(com.goodwy.commons.R.string.out_of_memory_error)

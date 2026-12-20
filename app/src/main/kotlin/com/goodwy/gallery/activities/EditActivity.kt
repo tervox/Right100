@@ -213,10 +213,11 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         val extras = intent.extras
-        if (extras?.containsKey(REAL_FILE_PATH) == true) {
-            val realPath = intent.extras!!.getString(REAL_FILE_PATH)
+        // A action EDIT/CROP e' publica: qualquer app pode mandar REAL_FILE_PATH vazia.
+        val realPath = extras?.getString(REAL_FILE_PATH)
+        if (!realPath.isNullOrEmpty()) {
             uri = when {
-                isPathOnOTG(realPath!!) -> uri
+                isPathOnOTG(realPath) -> uri
                 realPath.startsWith("file:/") -> realPath.toUri()
                 else -> Uri.fromFile(File(realPath))
             }

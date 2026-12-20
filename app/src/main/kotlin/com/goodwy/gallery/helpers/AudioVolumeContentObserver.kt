@@ -13,7 +13,7 @@ class AudioVolumeContentObserver(
     @NonNull private val mListener: OnAudioVolumeChangedListener
 ) : ContentObserver(handler) {
 
-    private var mLastVolume: Float = mAudioManager.getStreamVolume(mAudioStreamType).toFloat()
+    private var mLastVolume: Int = mAudioManager.getStreamVolume(mAudioStreamType)
 
     /**
      * Depending on the handler this method may be executed on the UI thread
@@ -22,8 +22,8 @@ class AudioVolumeContentObserver(
         if (mAudioManager != null && mListener != null) {
             val maxVolume = mAudioManager.getStreamMaxVolume(mAudioStreamType)
             val currentVolume = mAudioManager.getStreamVolume(mAudioStreamType)
-            if (currentVolume != mLastVolume.toInt()) {
-                mLastVolume = currentVolume.toFloat()
+            if (currentVolume != mLastVolume) {
+                mLastVolume = currentVolume
                 mListener.onAudioVolumeChanged(currentVolume, maxVolume)
             }
         }

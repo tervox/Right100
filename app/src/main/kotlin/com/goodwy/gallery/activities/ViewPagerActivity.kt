@@ -1080,6 +1080,19 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
         return scaled
     }
 
+    // Guarda idempotente de recycle: dois caminhos do OCR podem chegar ao MESMO Bitmap
+    // (prepare/rotate devolvem a propria entrada, enhance devolve um novo). O segundo
+    // recycle() estoura IllegalStateException.
+    private val bitmapsOcrReciclados = java.util.Collections.synchronizedSet(
+        java.util.Collections.newSetFromMap(java.util.WeakHashMap<Bitmap, Boolean>())
+    )
+
+    private fun reciclarSePuder(bitmap: Bitmap?) {
+        if (bitmap == null || bitmap.isRecycled) return
+        if (!bitmapsOcrReciclados.add(bitmap)) return
+        bitmap.recycle()
+    }
+
     private fun enhanceBitmapForOcr(bitmap: Bitmap): Bitmap {
         val enhanced = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1133,7 +1146,7 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
                 max = maxOf(max, luminance)
             }
         }
-        if (sample !== bitmap && !sample.isRecycled) sample.recycle()
+        if (sample !== bitmap) reciclarSePuder(sample)
         return max - min >= 8
     }
 
@@ -1202,19 +1215,19 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
                 val resultBitmap = bmp ?: return@ensureBackgroundThread
                 getTextRecognizer().process(InputImage.fromBitmap(resultBitmap, 0))
                     .addOnSuccessListener { result ->
-                        if (!resultBitmap.isRecycled) resultBitmap.recycle()
+                        reciclarSePuder(resultBitmap)
                         mOcrInProgress = false
                         if (getCurrentPath() == requestedPath) {
                             runOnUiThread { showExtractedTextDialog(cleanOcrText(result.text)) }
                         }
                     }
                     .addOnFailureListener { e ->
-                        if (!resultBitmap.isRecycled) resultBitmap.recycle()
+                        reciclarSePuder(resultBitmap)
                         mOcrInProgress = false
                         runOnUiThread { showErrorToast(e) }
                     }
             } catch (e: Throwable) {
-                bmp?.takeIf { !it.isRecycled }?.recycle()
+                reciclarSePuder(bmp)
                 mOcrInProgress = false
                 runOnUiThread { showErrorToast(e.localizedMessage ?: "") }
             }
@@ -1243,7 +1256,7 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
             getTextRecognizer().process(InputImage.fromBitmap(frameForOcr, 0))
                 .addOnSuccessListener { result ->
                     val text = cleanOcrText(result.text)
-                    if (!frameForOcr.isRecycled) frameForOcr.recycle()
+                    reciclarSePuder(frameForOcr)
                     if (text.isNotEmpty() && getCurrentPath() == requestedPath) {
                         mOcrInProgress = false
                         runOnUiThread { showExtractedTextDialog(text) }
@@ -1254,12 +1267,12 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
                     }
                 }
                 .addOnFailureListener {
-                    if (!frameForOcr.isRecycled) frameForOcr.recycle()
+                    reciclarSePuder(frameForOcr)
                     extractVideoOcrCandidates(medium, requestedPath, currentPositionMs)
                 }
             return
         }
-        fastFrame?.takeIf { !it.isRecycled }?.recycle()
+        reciclarSePuder(fastFrame)
         extractVideoOcrCandidates(medium, requestedPath, currentPositionMs)
     }
 
@@ -1296,7 +1309,7 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
                         frame = enhanceBitmapForOcr(frame)
                         frames.add(frame)
                     } else {
-                        rawFrame?.takeIf { !it.isRecycled }?.recycle()
+                        reciclarSePuder(rawFrame)
                     }
                 }
             } catch (_: Exception) {
@@ -1309,7 +1322,7 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
 
     private fun processNextVideoOcrFrame(frames: List<Bitmap>, index: Int, requestedPath: String) {
         if (getCurrentPath() != requestedPath) {
-            frames.drop(index).forEach { if (!it.isRecycled) it.recycle() }
+            frames.drop(index).forEach { reciclarSePuder(it) }
             mOcrInProgress = false
             return
         }
@@ -1323,9 +1336,9 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
         getTextRecognizer().process(InputImage.fromBitmap(frame, 0))
             .addOnSuccessListener { result ->
                 val text = cleanOcrText(result.text)
-                if (!frame.isRecycled) frame.recycle()
+                reciclarSePuder(frame)
                 if (text.isNotEmpty() && getCurrentPath() == requestedPath) {
-                    frames.drop(index + 1).forEach { if (!it.isRecycled) it.recycle() }
+                    frames.drop(index + 1).forEach { reciclarSePuder(it) }
                     mOcrInProgress = false
                     showExtractedTextDialog(text)
                 } else {
@@ -1333,11 +1346,11 @@ if (!hadPending && (savedInstanceState != null || mDirectory.isNotEmpty())) {
                 }
             }
             .addOnFailureListener { error ->
-                if (!frame.isRecycled) frame.recycle()
+                reciclarSePuder(frame)
                 if (index + 1 < frames.size) {
                     processNextVideoOcrFrame(frames, index + 1, requestedPath)
                 } else {
-                    frames.drop(index + 1).forEach { if (!it.isRecycled) it.recycle() }
+                    frames.drop(index + 1).forEach { reciclarSePuder(it) }
                     mOcrInProgress = false
                     showErrorToast(error)
                 }

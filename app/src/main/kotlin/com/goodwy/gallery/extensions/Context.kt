@@ -541,16 +541,20 @@ private fun Context.addParentWithoutMediaFiles(into: ArrayList<Directory>, path:
     val subDirs = into.filter { File(it.path).parent.equals(path, true) } as ArrayList<Directory>
     val newDirId = max(1000L, into.maxOf { it.id ?: 0L })
     if (subDirs.isNotEmpty()) {
+        // Subpasta sem midia e sem heranca de contagem nao define a data da pasta pai: antes um
+        // valor 0 vencia o min/max e a pasta aparecia como 1970 na lista.
+        val subDirsComMidia = subDirs.filter { it.mediaCnt > 0 || it.subfoldersMediaCount > 0 }
+        val subDirsParaData = if (subDirsComMidia.isNotEmpty()) subDirsComMidia else subDirs
         val lastModified = if (isSortingAscending) {
-            subDirs.minByOrNull { it.modified }?.modified
+            subDirsParaData.minByOrNull { it.modified }?.modified
         } else {
-            subDirs.maxByOrNull { it.modified }?.modified
+            subDirsParaData.maxByOrNull { it.modified }?.modified
         } ?: 0
 
         val dateTaken = if (isSortingAscending) {
-            subDirs.minByOrNull { it.taken }?.taken
+            subDirsParaData.minByOrNull { it.taken }?.taken
         } else {
-            subDirs.maxByOrNull { it.taken }?.taken
+            subDirsParaData.maxByOrNull { it.taken }?.taken
         } ?: 0
 
         var mediaTypes = 0

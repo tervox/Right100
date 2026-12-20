@@ -975,6 +975,17 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }, "Right100-Duracao").apply { isDaemon = true }.start()
     }
 
+    // Fim de carga: so' mexe na interface se a activity continua viva. Antes eram tres
+    // runOnUiThread identicos acessando binding direto (troca de tela no meio do scan).
+    private fun finalizarCarregamento() {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            setupAdapter()
+            binding.loadingIndicator.hide()
+            binding.mediaRefreshLayout.isRefreshing = false
+        }
+    }
+
     private fun setupAdapter() {
         if (!mShowAll && isDirEmpty()) {
             return
@@ -1331,7 +1342,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             // A lista e os requests do Glide já estão vivos; não reinicie o scanner
             // só porque a Activity voltou do visualizador ou foi recriada.
             mIsGettingMedia = false
-            runOnUiThread { setupAdapter(); binding.loadingIndicator.hide(); binding.mediaRefreshLayout.isRefreshing = false }
+            finalizarCarregamento()
             return
         }
 
@@ -1356,7 +1367,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 mMediaPath = mPath
             }
             mMediaInvalidated = !folderCacheFresh
-            runOnUiThread { setupAdapter(); binding.loadingIndicator.hide(); binding.mediaRefreshLayout.isRefreshing = false }
+            finalizarCarregamento()
             mIsGettingMedia = false
             if (!folderCacheFresh) {
                 binding.mediaGrid.post { if (!isDestroyed && mPath == mMediaPath) startAsyncTask() }
@@ -1471,7 +1482,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             !folderChangedOnDisk(mPath, true)
         ) {
             mIsGettingMedia = false
-            runOnUiThread { setupAdapter(); binding.loadingIndicator.hide(); binding.mediaRefreshLayout.isRefreshing = false }
+            finalizarCarregamento()
             checkLastMediaChanged()
             mLoadedInitialPhotos = true
             return
@@ -1533,7 +1544,12 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         ) { cached ->
             if (requestedPath != mPath || isDestroyed || isFinishing) return@getCachedMedia
             if (cached.isEmpty()) {
-                runOnUiThread { binding.mediaRefreshLayout.isRefreshing = false }
+                // O callback externo ja' checa isDestroyed/isFinishing, mas a activity pode
+                // morrer entre o cheque e o runOnUiThread.
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    binding.mediaRefreshLayout.isRefreshing = false
+                }
             } else {
                 gotMedia(cached, true)
             }
