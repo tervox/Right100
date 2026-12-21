@@ -378,6 +378,7 @@ class PhotoFragment : ViewPagerFragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        cancelarNitidez()
         if (activity?.isDestroyed == false) {
             binding.subsamplingView.recycle()
 
@@ -698,24 +699,47 @@ try {
                 }
             }
         } else {
-            loadWithGlide(path, addZoomableView)
+            loadWithGlide(path, addZoomableView, larguraLimitada = true)
         }
     }
 
-    private fun loadWithGlide(path: String, addZoomableView: Boolean) {
+    // Largura da primeira decodificacao. 1000 px cobre a largura de qualquer tela em modo
+    // retrato; a diferenca visual dura so' ate' a versao cheia entrar.
+    private val LARGURA_RAPIDA_PX = 1000
+
+    // Atraso para pedir a versao cheia. Cada nova foto cancela o pedido anterior.
+    private val NITIDEZ_DELAY_MS = 220L
+
+    private val nitidezHandle = android.os.Handler(android.os.Looper.getMainLooper())
+    private var nitidezPedido: Runnable? = null
+
+    private fun cancelarNitidez() {
+        nitidezPedido?.let { nitidezHandle.removeCallbacks(it) }
+        nitidezPedido = null
+    }
+
+    private fun loadWithGlide(path: String, addZoomableView: Boolean, larguraLimitada: Boolean = false) {
         if (!::mMedium.isInitialized) {
             return
         }
 
         val dmTela = requireContext().resources.displayMetrics
         val priority = if (mIsFragmentVisible) Priority.IMMEDIATE else Priority.NORMAL
+        // Resolucao de destino. Na versao rapida ela e' menor E usa RGB_565 (2 bytes/pixel
+        // em vez de 4): uma foto 1000x2200 sai de 10 MB para ~1,3 MB.
+        val larguraAlvo = if (larguraLimitada) minOf(dmTela.widthPixels, LARGURA_RAPIDA_PX) else dmTela.widthPixels
+        val alturaAlvo = if (larguraLimitada) {
+            (larguraAlvo.toLong() * dmTela.heightPixels / dmTela.widthPixels.toLong()).toInt().coerceAtLeast(1)
+        } else {
+            dmTela.heightPixels
+        }
         val options = RequestOptions()
             .signature(mMedium.getKey())
-            .format(DecodeFormat.PREFER_ARGB_8888)
+            .format(if (larguraLimitada) DecodeFormat.PREFER_RGB_565 else DecodeFormat.PREFER_ARGB_8888)
             .priority(priority)
             .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
             .fitCenter()
-            .override(dmTela.widthPixels, dmTela.heightPixels)
+            .override(larguraAlvo, alturaAlvo)
             .run {
                 if (mCurrentRotationDegrees != 0) {
                     transform(Rotate(mCurrentRotationDegrees))
@@ -750,16 +774,35 @@ try {
                     isFirstResource: Boolean
                 ): Boolean {
                     com.goodwy.gallery.extensions.Right100Diag.add("viewer: imagem pronta " + mMedium.path.substringAfterLast('/') +
-                        " em " + (android.os.SystemClock.elapsedRealtime() - inicioCarga) + " ms fonte=" + dataSource)
+                        " em " + (android.os.SystemClock.elapsedRealtime() - inicioCarga) + " ms fonte=" + dataSource +
+                        (if (larguraLimitada) " rapida=${larguraAlvo}px" else " cheia"))
                     if (resource is android.graphics.drawable.BitmapDrawable) ColorModeHelper.setColorModeForImage(requireActivity(), resource.bitmap) else ColorModeHelper.resetColorMode(activity)
                     val allowZoomingImages = context?.config?.allowZoomingImages ?: true
                     binding.gesturesView.controller.settings.isZoomEnabled = mMedium.isRaw() || mCurrentRotationDegrees != 0 || allowZoomingImages == false
+                    if (larguraLimitada) {
+                        // Nao pede a versao cheia se a foto ja' nao e' a atual. Tocar rapido
+                        // cancela este pedido na proxima foto e nada caro entra na fila.
+                        agendarNitidez(path, addZoomableView)
+                    }
                     if (mIsFragmentVisible && addZoomableView) {
                         scheduleZoomableView()
                     }
                     return false
                 }
             }).into(binding.gesturesView)
+    }
+
+    private fun agendarNitidez(path: String, addZoomableView: Boolean) {
+        cancelarNitidez()
+        val pedido = Runnable {
+            nitidezPedido = null
+            if (!isAdded || !mIsFragmentVisible) return@Runnable
+            if (mMedium.path != path) return@Runnable
+            // Mesma signature e mesmo cache: so' o que falta e' decodificado.
+            loadWithGlide(path, addZoomableView, larguraLimitada = false)
+        }
+        nitidezPedido = pedido
+        nitidezHandle.postDelayed(pedido, NITIDEZ_DELAY_MS)
     }
 
     private fun tryLoadingWithPicasso(addZoomableView: Boolean) {

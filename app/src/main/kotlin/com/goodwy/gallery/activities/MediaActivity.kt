@@ -2693,6 +2693,13 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         val newThumbnailCandidate = mMedia.firstOrNull { it is Medium } as? Medium
         ensureBackgroundThread {
             paths.forEach { path ->
+                // A midia saiu de vez: a miniatura e o fundo desfocado dela nao servem mais.
+                // Antes ficavam em disco ate' o proximo boot ou ate' esvaziar a lixeira.
+                // esquecer() mexe SO' nos arquivos desta midia (prefixo "nome@mtime").
+                try {
+                    MiniaturaPermanente.esquecer(applicationContext, path)
+                } catch (_: Exception) {
+                }
                 try {
                     mediaDB.deleteMediumPath(path)
                     App.logGesture("mediaDB.deleteMediumPath ok path=$path")
