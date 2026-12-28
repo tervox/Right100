@@ -571,15 +571,23 @@ restartAnimatedDrawable()
             showPortraitStripe()
         }
 
+        // Desenha a foto ANTES de ler o EXIF. Ler a orientacao abre o arquivo e rodava
+        // antes de qualquer decode: era parte do tempo de abertura da foto.
+        val animado = mMedium.isGIF() || mMedium.isSVG() || mMedium.isApng() || mMedium.isAvif()
+        if (!animado) {
+            activity?.runOnUiThread { loadBitmap() }
+        }
         ensureBackgroundThread {
             mImageOrientation = getImageOrientation()
-            activity?.runOnUiThread {
-                when {
-                    mMedium.isGIF() -> loadGif()
-                    mMedium.isSVG() -> loadSVG()
-                    mMedium.isApng() -> loadAPNG()
-                    mMedium.isAvif() -> loadAVIF()
-                    else -> loadBitmap()
+            if (animado) {
+                activity?.runOnUiThread {
+                    when {
+                        mMedium.isGIF() -> loadGif()
+                        mMedium.isSVG() -> loadSVG()
+                        mMedium.isApng() -> loadAPNG()
+                        mMedium.isAvif() -> loadAVIF()
+                        else -> loadBitmap()
+                    }
                 }
             }
         }
